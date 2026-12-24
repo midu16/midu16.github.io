@@ -1,0 +1,6 @@
+dist
+node_modules
+.github
+.changeset
+# unrelated project content living in this repo
+ansible-wireguard-p2p/

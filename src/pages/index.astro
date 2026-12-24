@@ -1,0 +1,74 @@
+---
+import Layout from '~/layouts/PageLayout.astro';
+
+import Hero from '~/components/widgets/Hero.astro';
+import BlogLatestPosts from '~/components/widgets/BlogLatestPosts.astro';
+import StructuredData from '~/components/common/StructuredData.astro';
+
+import { SITE, I18N } from 'astrowind:config';
+import favIconSvg from '~/assets/favicons/favicon.svg';
+
+const metadata = {
+  title: `${SITE?.name ?? 'midu16 — Tech Openness Hub'}`,
+  description:
+    'Exploring TelcoCloud Infrastructure, OpenShift, and Cloud-Native Technologies. Technical tutorials and guides for modern cloud infrastructure.',
+  ignoreTitleTemplate: true,
+};
+
+// Structured data for the site and its author, built only from
+// `src/config.yaml` (`site.name`, `site.site`), so it stays correct.
+const personId = `${SITE?.site}/#person`;
+const structuredData = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': `${SITE?.site}/#website`,
+    name: SITE?.name,
+    url: SITE?.site,
+    inLanguage: I18N?.language,
+    publisher: { '@id': personId },
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Person',
+    '@id': personId,
+    name: 'Mihai Idu',
+    url: SITE?.site,
+    logo: new URL(favIconSvg.src, SITE?.site).toString(),
+    sameAs: ['https://github.com/midu16', 'https://www.linkedin.com/in/mihai-idu-407318123/'],
+  },
+];
+---
+
+<Layout metadata={metadata}>
+  <StructuredData slot="head" schema={structuredData} />
+
+  <!-- Hero Widget ******************* -->
+
+  <Hero
+    tagline="TelcoCloud · OpenShift · Cloud-Native"
+    actions={[
+      {
+        variant: 'primary',
+        text: 'Browse the blog',
+        href: '/blog',
+        target: '_self',
+        icon: 'tabler:book',
+      },
+      { text: 'About me', href: '/about' },
+    ]}
+  >
+    <Fragment slot="title">
+      Tech <span class="text-accent dark:text-white">Openness</span> Hub
+    </Fragment>
+
+    <Fragment slot="subtitle">
+      <span class="font-semibold">Technical tutorials and field notes</span> on TelcoCloud infrastructure, OpenShift, air-gapped
+      deployments, and cloud-native security — written from hands-on experience, evidence first.
+    </Fragment>
+  </Hero>
+
+  <!-- Latest posts ****************** -->
+
+  <BlogLatestPosts id="latest" title="Latest posts" linkText="View all posts" linkUrl="/blog" count={8} />
+</Layout>
