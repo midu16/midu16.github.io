@@ -1,7 +1,7 @@
 ---
 publishDate: 2026-12-24T22:15:00+01:00
 title: 'Kubernetes v1.38 Seccomp Profiles From OCI Registries: An Evidence-Driven Deep Dive Into the SecurityProfileOCI Alpha (KEP-6061)'
-excerpt: "Kubernetes v1.38 can pull a Pod's seccomp profile from an OCI registry through the same pull path it uses for container images: same credentials, same …"
+excerpt: "Kubernetes v1.38 can pull a Pod's seccomp profile from an OCI registry through the same pull path it uses for container images."
 category: 'kubernetes'
 tags:
   [
