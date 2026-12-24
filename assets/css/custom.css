@@ -35,7 +35,10 @@
   /* Fluid layout: content tracks viewport width */
   --page-gutter: clamp(20px, 4vw, 56px);
   --content-width: min(1600px, 100% - 2 * var(--page-gutter));
-  --reading-width: clamp(44rem, 90%, 74rem);
+  /* Fluid reading column: fills the wrapper at small widths, capped on large
+     screens. No hard floor — a floor forces the article wider than the
+     viewport on narrow windows and makes text spill/overlap. */
+  --reading-width: min(90%, 74rem);
   --content-font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.3125rem);
   --h1-size: clamp(2rem, 1.4rem + 3vw, 3.25rem);
   --h2-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.25rem);
@@ -2027,9 +2030,12 @@ html[data-theme="dark"] body::before {
 }
 
 /* Code blocks break out of the prose column for full-width scanning */
-.post-content .highlighter-rouge,
-.post-content pre {
-  margin-inline: clamp(-3.5rem, -2.5vw, 0rem);
+/* Let code blocks use the side slack of the reading column.
+   Apply the bleed to the Rouge wrapper only — the nested pre must NOT match,
+   or the bleed doubles and pushes code past the viewport edge.
+   Cap it at the page gutter so code never leaves the padded page area. */
+.post-content .highlighter-rouge {
+  margin-inline: max(calc(var(--page-gutter) * -1), clamp(-3.5rem, -2.5vw, 0rem));
 }
 
 /* PatternFly-style tables: rounded frame, red header rule, soft stripes */
@@ -2038,7 +2044,10 @@ html[data-theme="dark"] body::before {
   border-spacing: 0;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  overflow: hidden;
+  /* scroll horizontally when too wide instead of clipping text;
+     non-visible overflow still clips to the rounded corners */
+  overflow-x: auto;
+  overflow-y: hidden;
   box-shadow: 0 2px 8px var(--card-shadow);
 }
 
