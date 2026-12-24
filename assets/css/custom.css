@@ -4,6 +4,8 @@
   --primary-color: #ee0000;    /* Red Hat Red */
   --primary-hover: #cc0000;
   --secondary-color: #ff6b4a;  /* warm gradient partner */
+  --link-color: #0066cc;       /* PatternFly link blue for prose */
+  --link-hover: #004080;
   --text-main: #151515;        /* PatternFly default text */
   --text-heading: #0f0f0f;
   --text-body: #383838;
@@ -31,10 +33,10 @@
   --transition: all 0.3s ease;
 
   /* Fluid layout: content tracks viewport width */
-  --page-gutter: clamp(20px, 5vw, 64px);
+  --page-gutter: clamp(20px, 4vw, 56px);
   --content-width: min(1600px, 100% - 2 * var(--page-gutter));
-  --reading-width: 66rem;
-  --content-font-size: clamp(1.0625rem, 1rem + 0.3vw, 1.25rem);
+  --reading-width: clamp(44rem, 90%, 74rem);
+  --content-font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.3125rem);
   --h1-size: clamp(2rem, 1.4rem + 3vw, 3.25rem);
   --h2-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.25rem);
   --h3-size: clamp(1.2rem, 1.05rem + 0.8vw, 1.5rem);
@@ -48,6 +50,8 @@ html[data-theme="dark"] {
   --primary-color: #ee0000;
   --primary-hover: #ff4d4d;
   --secondary-color: #ff7b72;
+  --link-color: #70b2fd;
+  --link-hover: #9cc9ff;
   --text-main: #f0f0f0;
   --text-heading: #ffffff;
   --text-body: #d2d2d2;
@@ -76,6 +80,8 @@ html[data-theme="dark"] {
     --primary-color: #ee0000;
     --primary-hover: #ff4d4d;
     --secondary-color: #ff7b72;
+    --link-color: #70b2fd;
+    --link-hover: #9cc9ff;
     --text-main: #f0f0f0;
     --text-heading: #ffffff;
     --text-body: #d2d2d2;
@@ -1929,5 +1935,143 @@ html {
 
   html {
     scroll-behavior: auto;
+  }
+}
+
+/* ============================================================
+   Red Hat futuristic layer v2 — PatternFly prose links, fully
+   dynamic measure, glass cards, ambient glow, gradient borders
+   ============================================================ */
+
+/* PatternFly content links: blue in prose, red stays the brand accent */
+.post-content a {
+  color: var(--link-color);
+}
+
+.post-content a:hover {
+  color: var(--link-hover);
+  border-bottom-color: var(--link-hover);
+}
+
+/* Ambient brand glow pinned to the page corners, above the grid,
+   below the content; stronger in dark mode */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(55% 40% at 100% 0%, rgba(238, 0, 0, 0.05), transparent 60%),
+    radial-gradient(45% 35% at 0% 100%, rgba(238, 0, 0, 0.035), transparent 60%);
+}
+
+html[data-theme="dark"] body::before {
+  background:
+    radial-gradient(55% 40% at 100% 0%, rgba(238, 0, 0, 0.09), transparent 60%),
+    radial-gradient(45% 35% at 0% 100%, rgba(238, 0, 0, 0.06), transparent 60%);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) body::before {
+    background:
+      radial-gradient(55% 40% at 100% 0%, rgba(238, 0, 0, 0.09), transparent 60%),
+      radial-gradient(45% 35% at 0% 100%, rgba(238, 0, 0, 0.06), transparent 60%);
+  }
+}
+
+/* Glass cards: frosted surfaces over the ambient glow */
+.post-card {
+  position: relative;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Rotating gradient border on card hover */
+@property --card-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.post-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  padding: 1px;
+  background: conic-gradient(from var(--card-angle),
+    rgba(238, 0, 0, 0) 0%, rgba(238, 0, 0, 0.9) 8%, rgba(255, 107, 74, 0.6) 14%,
+    rgba(238, 0, 0, 0) 22%, rgba(238, 0, 0, 0) 52%, rgba(238, 0, 0, 0.7) 60%,
+    rgba(238, 0, 0, 0) 70%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+          mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.post-card:hover::before {
+  opacity: 1;
+  animation: card-border-spin 5s linear infinite;
+}
+
+@keyframes card-border-spin {
+  to { --card-angle: 360deg; }
+}
+
+/* Code blocks break out of the prose column for full-width scanning */
+.post-content .highlighter-rouge,
+.post-content pre {
+  margin-inline: clamp(-3.5rem, -2.5vw, 0rem);
+}
+
+/* PatternFly-style tables: rounded frame, red header rule, soft stripes */
+.post-content table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px var(--card-shadow);
+}
+
+.post-content th {
+  background: var(--bg-subtle);
+  color: var(--text-heading);
+  border-bottom: 2px solid var(--primary-color);
+}
+
+.post-content tr:nth-child(even) {
+  background: color-mix(in srgb, var(--bg-subtle) 45%, transparent);
+}
+
+.post-content td {
+  border-color: var(--border-subtle);
+}
+
+/* Active navigation state carries the brand accent */
+.page-link.is-active {
+  color: var(--primary-color);
+}
+
+.page-link.is-active::after {
+  width: 100%;
+  background: var(--primary-color);
+}
+
+/* Blockquote: gradient brand edge */
+.post-content blockquote {
+  border-left: 4px solid transparent;
+  border-image: linear-gradient(180deg, #ee0000, #7a0000) 1;
+}
+
+/* Reduced motion: freeze the decorative border spin */
+@media (prefers-reduced-motion: reduce) {
+  .post-card:hover::before {
+    animation: none;
   }
 }
