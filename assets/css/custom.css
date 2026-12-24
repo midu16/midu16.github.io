@@ -632,6 +632,9 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   border-radius: 4px;
   font-family: var(--font-code);
   font-size: 0.9em;
+  /* Long identifiers, registry paths and metric names must wrap, not overflow */
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .post-content pre {

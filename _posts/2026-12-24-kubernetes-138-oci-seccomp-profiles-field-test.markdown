@@ -11,7 +11,11 @@ Kubernetes v1.38 can pull a Pod's seccomp profile from an OCI registry through t
 
 This article goes deeper than a hands-on review. It reconstructs the feature from primary sources — the KEP design document, the v1.38 API and CRI definitions, the CRI-O implementation, the Pod Security Admission code — and then verifies every load-bearing claim with local evidence: the upstream test artifacts dissected live from `registry.k8s.io`, their Sigstore signatures verified with cosign, a full publish/pull/mutate cycle reproduced against a local OCI registry with ORAS, and the actual profile intersection that the runtime performs, executed with the same `security-profiles-merger` release that CRI-O `release-1.38` pins. Where the shipped behavior diverges from the design document, the divergence is called out explicitly.
 
-**Audience:** Platform and security engineers hardening Kubernetes workloads; runtime and tooling maintainers | **Evidence level:** Primary-source verification (KEP, v1.38 source, CRI proto, CRI-O branch) plus local reproduction of the registry and merge layers with real artifacts | **Key versions:** Kubernetes v1.38, CRI-O `release-1.38` branch, security-profiles-merger v0.8.0, ORAS v1.5.0, cosign v2.x, skopeo 1.25.1
+> **Audience:** Platform and security engineers hardening Kubernetes workloads; runtime and tooling maintainers
+>
+> **Evidence level:** Primary-source verification (KEP, v1.38 source, CRI proto, CRI-O branch) plus local reproduction of the registry and merge layers with real artifacts
+>
+> **Key versions:** Kubernetes v1.38, CRI-O `release-1.38` branch, security-profiles-merger v0.8.0, ORAS v1.5.0, cosign v2.x, skopeo 1.25.1
 
 ## Table of Content - Kubernetes v1.38 OCI seccomp profiles deep dive
 
@@ -44,7 +48,7 @@ This article goes deeper than a hands-on review. It reconstructs the feature fro
 4. Running the actual intersection with `security-profiles-merger` v0.8.0 confirms the guardrail — and sharpens it: an allow-everything registry profile not only fails to loosen the baseline, it can produce an effective profile *stricter* than the baseline, because intersections the merge model cannot prove are read as denial.
 5. Two behavioral details that will surprise early adopters: the artifact's requested `errnoRet` (`EPERM`) loses the merge tie-break to the baseline default (`ENOSYS`/38), and artifacts published with the generic `application/vnd.unknown.config.v1+json` config type — everything SPO published before September 2026 — are rejected and must be republished once.
 
-**The caveats that gate production adoption** (all addressed in §11): cached profiles are shared across Pods on a node without per-Pod credential re-checks until beta; namespaces enforcing `baseline` or `restricted` Pod Security Standards reject `type: OCI` until new versioned checks land; containerd support is still in progress; and pre-v1.38 kubelets reached via `spec.nodeName` run such containers `Unconfined`. The last point is why the earliest possible beta is v1.41.
+**The caveats that gate production adoption** (all addressed in [§11](#11-gaps-and-limitations)): cached profiles are shared across Pods on a node without per-Pod credential re-checks until beta; namespaces enforcing `baseline` or `restricted` Pod Security Standards reject `type: OCI` until new versioned checks land; containerd support is still in progress; and pre-v1.38 kubelets reached via `spec.nodeName` run such containers `Unconfined`. The last point is why the earliest possible beta is v1.41.
 
 ## 2. Background: profile distribution before v1.38
 
@@ -83,16 +87,14 @@ KEP-6061 promotes the pattern to a first-class Kubernetes API feature with a uni
 
 The KEP walks through nine alternatives. The condensed verdicts, with the reasons the KEP gives:
 
-| Alternative | Why it was not chosen |
-|---|---|
-| Security Profiles Operator as the mechanism | A full operator (CRDs, RBAC, webhook) is heavy for distribution-only; the KEP ships the primitive that SPO and other tools can build on |
-| CRI-runtime-only pull (CRI-O's annotation mode) | Annotations are not validated by the API server; registry auth is managed separately from `imagePullSecrets`; runtime-specific; invisible to standard tooling |
-| Dynamic Resource Allocation (DRA) | Profiles are configuration that modifies container behavior, not allocatable hardware; DRA has no mechanism to inject security context |
-| Node Resource Interface (NRI) | Plugins operate outside the Kubernetes API — no validation, no status reporting, re-implemented credential handling |
-| Extend `PullImage` with a media-type field | Would make `PullImage` behavior conditional on a field value — harder to reason about for runtimes *and* snapshotter proxies; profile semantics (size caps, single-layer, content validation) do not belong in the image path |
-| ConfigMap with an OCI source | Requires a controller and an extra indirection; loses the merge guarantee |
-| Kubelet-managed pull into the Localhost directory | The kubelet deliberately has no registry client (all pulls go through the CRI); duplicates credential and mirroring logic; yields plain `Localhost` semantics with no baseline intersection |
-| Init container writing the profile to a volume | `Localhost` profiles must live under the kubelet's seccomp root on the host, and a container cannot apply a profile to a sibling container — the pattern degrades into a DaemonSet with host access |
+- **Security Profiles Operator as the mechanism** — a full operator (CRDs, RBAC, webhook) is heavy for distribution-only; the KEP ships the primitive that SPO and other tools can build on.
+- **CRI-runtime-only pull (CRI-O's annotation mode)** — annotations are not validated by the API server; registry auth is managed separately from `imagePullSecrets`; runtime-specific; invisible to standard tooling.
+- **Dynamic Resource Allocation (DRA)** — profiles are configuration that modifies container behavior, not allocatable hardware; DRA has no mechanism to inject security context.
+- **Node Resource Interface (NRI)** — plugins operate outside the Kubernetes API — no validation, no status reporting, re-implemented credential handling.
+- **Extend `PullImage` with a media-type field** — would make `PullImage` behavior conditional on a field value, harder to reason about for runtimes *and* snapshotter proxies; profile semantics (size caps, single-layer, content validation) do not belong in the image path.
+- **ConfigMap with an OCI source** — requires a controller and an extra indirection; loses the merge guarantee.
+- **Kubelet-managed pull into the Localhost directory** — the kubelet deliberately has no registry client (all pulls go through the CRI); duplicates credential and mirroring logic; yields plain `Localhost` semantics with no baseline intersection.
+- **Init container writing the profile to a volume** — `Localhost` profiles must live under the kubelet's seccomp root on the host, and a container cannot apply a profile to a sibling container — the pattern degrades into a DaemonSet with host access.
 
 ### 3.2 Why a dedicated CRI RPC
 
@@ -103,7 +105,7 @@ The KEP walks through nine alternatives. The condensed verdicts, with the reason
 - **Digest-only references.** `oci.ref` must be a fully-qualified, digest-pinned reference; tags and short names are rejected at API validation. Rolling out a new profile version means updating the digest in the Pod template — the identical workflow to updating an image digest.
 - **Merge at apply time, not pull time.** `PullSecurityProfile` fetches and validates; the intersection happens in `RunPodSandbox`/`CreateContainer`. The same cached artifact can therefore be merged against different base profiles for different Pods, and baseline changes take effect without re-pulling artifacts.
 - **The baseline is node-controlled.** The effective profile permits an operation only if both the artifact and the base permit it. Worst case — tampered content, compromised registry — is an effective profile equal to the node's baseline.
-- **Scheduling follows the kubelet gate.** Integration with Node Declared Features (KEP-5328, GA since v1.37) keeps Pods off kubelets that do not support the feature — with deliberate, security-relevant scope limits documented in §8.
+- **Scheduling follows the kubelet gate.** Integration with Node Declared Features (KEP-5328, GA since v1.37) keeps Pods off kubelets that do not support the feature — with deliberate, security-relevant scope limits documented in [§8](#8-scheduling-node-declared-features).
 
 ## 4. The v1.38 API surface
 
@@ -176,7 +178,7 @@ func validSeccomp(t corev1.SeccompProfileType) bool {
 }
 ```
 
-Both seccomp checks are allowlists (`seccompProfileBaseline_1_19`, `seccompProfileRestricted_1_25`; the restricted variant additionally exempts Windows Pods). No versioned check accepting `OCI` exists in v1.38. The reason is version skew, not oversight: both PSS levels exist to guarantee that a namespace cannot obtain an unconfined container, and an older kubelet that does not know the `OCI` type silently falls through to `Unconfined` (see §7.4). Admitting `OCI` at the API server before every supported kubelet can reject unknown types would break exactly that guarantee. During alpha, `type: OCI` is usable in `privileged` namespaces, non-enforcing namespaces, or via exemptions.
+Both seccomp checks are allowlists (`seccompProfileBaseline_1_19`, `seccompProfileRestricted_1_25`; the restricted variant additionally exempts Windows Pods). No versioned check accepting `OCI` exists in v1.38. The reason is version skew, not oversight: both PSS levels exist to guarantee that a namespace cannot obtain an unconfined container, and an older kubelet that does not know the `OCI` type silently falls through to `Unconfined` (see [§7.4](#74-the-fail-closed-fix-that-underpins-everything)). Admitting `OCI` at the API server before every supported kubelet can reject unknown types would break exactly that guarantee. During alpha, `type: OCI` is usable in `privileged` namespaces, non-enforcing namespaces, or via exemptions.
 
 ### 4.4 Static pods and cross-registry credentials
 
@@ -219,7 +221,7 @@ message PullSecurityProfileResponse {
 }
 ```
 
-That comment is the credential-gap section (§10.2) stated in protocol form.
+That comment is the credential-gap section ([§10.2](#102-the-cached-profile-credential-gap)) stated in protocol form.
 
 ### 5.2 Passing profiles to sandbox and container creation
 
@@ -320,7 +322,7 @@ Assembling the KEP, the changelog entries and the official blog, the full flow f
 | Artifact rejected (`SecurityProfileInvalid`: wrong media type, multiple layers, too large, `SCMP_ACT_NOTIFY`/listener, invalid JSON) | `Failed`, reason `SecurityProfileRejected` | No — terminal |
 | Runtime lacks support (no `seccomp_profile_oci`) | `Failed`, reason `SecurityProfileOCIUnsupported` | No on this node |
 | Kubelet gate off (bypassed scheduler) | `Failed`, reason `PodFeatureUnsupported` | No on this node |
-| Pre-v1.38 kubelet (bypassed scheduler) | Container runs **`Unconfined`** | n/a — see §7.4 |
+| Pre-v1.38 kubelet (bypassed scheduler) | Container runs **`Unconfined`** | n/a — see [§7.4](#74-the-fail-closed-fix-that-underpins-everything) |
 
 The terminal-vs-transient split reuses the kubelet's existing classification of image pull errors, and the reject-instead-of-retry behavior follows the `VolumeAttachmentLimitExceeded` precedent in `SyncPod`.
 
@@ -332,7 +334,7 @@ The terminal-vs-transient split reuses the kubelet's existing classification of 
 
 ### 7.4 The fail-closed fix that underpins everything
 
-Before [kubernetes#141958](https://github.com/kubernetes/kubernetes/pull/141958), a kubelet silently fell through to `Unconfined` for any `seccompProfile.type` it did not know. v1.38 kubelets fail closed with `CreateContainerConfigError`. This is the linchpin of the entire graduation plan: Node Declared Features keeps scheduler-routed Pods off old kubelets, and the fail-closed fix makes v1.38+ kubelets safe — but a Pod bound directly via `spec.nodeName` to a pre-v1.38 kubelet, or an ephemeral container with an `OCI` profile added to a Pod already running on one, still runs `Unconfined`. That residual exposure is why the beta floor is v1.41 (§12) and why the alpha gate should only be enabled on clusters whose kubelets are all v1.38+.
+Before [kubernetes#141958](https://github.com/kubernetes/kubernetes/pull/141958), a kubelet silently fell through to `Unconfined` for any `seccompProfile.type` it did not know. v1.38 kubelets fail closed with `CreateContainerConfigError`. This is the linchpin of the entire graduation plan: Node Declared Features keeps scheduler-routed Pods off old kubelets, and the fail-closed fix makes v1.38+ kubelets safe — but a Pod bound directly via `spec.nodeName` to a pre-v1.38 kubelet, or an ephemeral container with an `OCI` profile added to a Pod already running on one, still runs `Unconfined`. That residual exposure is why the beta floor is v1.41 ([§12](#12-graduation-timeline-alpha-beta-ga)) and why the alpha gate should only be enabled on clusters whose kubelets are all v1.38+.
 
 ## 8. Scheduling: Node Declared Features
 
@@ -341,12 +343,12 @@ Before [kubernetes#141958](https://github.com/kubernetes/kubernetes/pull/141958)
 - The kubelet lists `SecurityProfileOCI` in `node.status.declaredFeatures` **when its feature gate is enabled** — and only then. Declared features must be derivable from feature gates and static kubelet configuration alone, so that cluster autoscalers can predict them for nodes that do not exist yet.
 - **CRI runtime support is deliberately *not* part of the declaration.** This is a subtlety worth internalizing: a node with the kubelet gate on but a runtime without support *does* attract these Pods, and fails them at kubelet admission with `SecurityProfileOCIUnsupported`. The scheduler filter covers the kubelet dimension; the admission handler covers the runtime dimension.
 - The scheduler infers the requirement from any `seccompProfile.type: OCI` in the Pod spec (Pod, containers, init containers) and filters out non-declaring nodes.
-- The framework's `NodeDeclaredFeatureValidator` admission check enforces the same rule for Pods that bypass the scheduler — but only on kubelets v1.38+, whose shared feature library knows the feature. A pre-1.38 kubelet infers nothing and admits, which is the `nodeName` trap of §7.4.
+- The framework's `NodeDeclaredFeatureValidator` admission check enforces the same rule for Pods that bypass the scheduler — but only on kubelets v1.38+, whose shared feature library knows the feature. A pre-1.38 kubelet infers nothing and admits, which is the `nodeName` trap of [§7.4](#74-the-fail-closed-fix-that-underpins-everything).
 - The feature sets `MaxVersion` to the GA release plus supported kubelet skew, as the framework requires.
 
 ## 9. Local reproduction lab
 
-Everything in this section was executed locally against real, upstream artifacts. The lab reconstructs the registry and merge layers of the feature exactly as they run in production; the cluster layer (kubelet scheduling and admission) is covered by the source-level evidence in §7–8.
+Everything in this section was executed locally against real, upstream artifacts. The lab reconstructs the registry and merge layers of the feature exactly as they run in production; the cluster layer (kubelet scheduling and admission) is covered by the source-level evidence in [§7–8](#7-end-to-end-kubelet-flow-and-failure-taxonomy).
 
 ### 9.0 Environment
 
@@ -394,7 +396,7 @@ The other three tags resolve, respectively, to `sha256:e7279f26...` (`permissive
 }
 ```
 
-Three observations that match the §6 contract exactly:
+Three observations that match the [§6](#6-the-oci-artifact-format) contract exactly:
 
 1. The config blob is `{}` — 2 bytes; `sha256:44136fa3...` is the well-known digest of that string. The *media type* is the type tag; the bytes are irrelevant.
 2. `artifactType` and the config media type agree — the promoter sets both, while ORAS sets only the config media type (see 9.3). Both forms are legal; CRI-O's `artifactType()` helper reads one or the other.
@@ -487,7 +489,7 @@ $ skopeo inspect --tls-verify=false --raw docker://127.0.0.1:5000/profiles/legac
 {"config":"application/vnd.unknown.config.v1+json","artifactType":"NOT SET"}
 ```
 
-The artifact is a perfectly valid OCI artifact — and `PullSecurityProfile` still rejects it, because the config media type does not identify a seccomp profile. This is exactly the trap awaiting pre-September-2026 SPO artifacts (§6.3): republish once, with the typed config, and pin the new digest.
+The artifact is a perfectly valid OCI artifact — and `PullSecurityProfile` still rejects it, because the config media type does not identify a seccomp profile. This is exactly the trap awaiting pre-September-2026 SPO artifacts ([§6.3](#63-the-media-type-migration-trap)): republish once, with the typed config, and pin the new digest.
 
 ### 9.6 Step 6 — reproduce the intersection
 
@@ -548,7 +550,7 @@ Both errors are terminal from the kubelet's perspective (`SecurityProfileInvalid
 | Registry outage | Pods cannot start unless the profile is cached — same trade-off as images | Documented drawback; cache-by-digest softens it |
 | Oversized or malformed artifact | Rejected at pull; terminal Pod failure | 1 MiB default cap; content validation; `SecurityProfileInvalid` |
 | `SCMP_ACT_NOTIFY` / listener abuse | Rejected at pull | Artifact validation rules |
-| Cross-Pod cache reuse without credentials | Bounded: existence probe only | See §10.2 |
+| Cross-Pod cache reuse without credentials | Bounded: existence probe only | See [§10.2](#102-the-cached-profile-credential-gap) |
 | Profile content exposure to containers | None — applied to the kernel, never mounted or readable | Merge-at-apply model |
 | Unbounded artifact-store growth | GC after `imageMaximumGCAge` (off by default); store capped per-artifact at 1 MiB | Kubelet GC; size caps |
 
@@ -565,20 +567,20 @@ Both errors are terminal from the kubelet's perspective (`SecurityProfileInvalid
 Three complementary layers, all node- or cluster-admin controlled:
 
 1. **Signature verification at the runtime** — the same infrastructure as images: CRI-O verifies against `/etc/containers/policy.json` with optional per-namespace overrides via `SignaturePolicyDir`. Failure surfaces as a pod event (`SignatureValidationFailed`, transient).
-2. **Baseline intersection** — controls *what* a profile may do, regardless of source (§9.7).
+2. **Baseline intersection** — controls *what* a profile may do, regardless of source ([§9.7](#97-step-7--try-to-loosen-the-baseline)).
 3. **Admission policy** — `oci.ref` is part of the Pod spec, so webhooks (Kyverno, OPA/Gatekeeper) can constrain it: "only profiles from `registry.internal.example.com/approved-profiles/`", or "require the `agentic-baseline.json` base profile in the `agentic` namespace" — the KEP's own example of layered enforcement for a workload class.
 
 ## 11. Gaps and limitations
 
 Each gap below is stated with its evidence and its remediation path.
 
-**⚠️ No per-Pod credential check on cached profiles.** Detailed in §10.2. Seccomp profiles are not secrets, and the exposure is bounded to an existence probe — but if your organization's model uses registry RBAC to control profile *attachment*, the guarantee you think you have does not exist until beta. Beta integrates the pull manager and `imagePullCredentialsVerificationPolicy`.
+**⚠️ No per-Pod credential check on cached profiles.** Detailed in [§10.2](#102-the-cached-profile-credential-gap). Seccomp profiles are not secrets, and the exposure is bounded to an existence probe — but if your organization's model uses registry RBAC to control profile *attachment*, the guarantee you think you have does not exist until beta. Beta integrates the pull manager and `imagePullCredentialsVerificationPolicy`.
 
-**⚠️ Pod Security Standards reject `type: OCI`.** Verified in the v1.38 source (§4.3). Until new versioned checks accept `OCI`, the feature is unusable in `baseline`/`restricted` namespaces without an exemption — a non-starter for locked-down multi-tenant clusters. The fix depends on the fail-closed floor (§12), not on mere implementation work.
+**⚠️ Pod Security Standards reject `type: OCI`.** Verified in the v1.38 source ([§4.3](#43-pod-security-standards-rejection-is-deliberate)). Until new versioned checks accept `OCI`, the feature is unusable in `baseline`/`restricted` namespaces without an exemption — a non-starter for locked-down multi-tenant clusters. The fix depends on the fail-closed floor ([§12](#12-graduation-timeline-alpha-beta-ga)), not on mere implementation work.
 
-**⚠️ Runtime fragmentation, and the `nodeName` trap.** CRI-O's implementation ([cri-o#10382](https://github.com/cri-o/cri-o/pull/10382), merged 2026-11-16) is complete on the `release-1.38` branch — I verified `server/security_profile.go` (all three RPC handlers), the `internal/securityprofile` store/cache/policy, and the `test/security_profile_oci.bats` integration tests. However, as of this writing (2026-12-24) **no CRI-O v1.38.0 release artifacts are published**: GitHub releases top out at v1.37.5, `quay.io/crio/crio:v1.38.0` does not exist, and there is no `kindest/node:v1.38` for kind-based testing either. containerd support is still in design ([containerd#14517](https://github.com/containerd/containerd/pull/14517), tracked in [#13546](https://github.com/containerd/containerd/issues/13546)), with the snapshotter-proxy caveat of §5.4. Meanwhile the scheduler's declared-features filter only covers kubelet-gate support — a Pod bound with `spec.nodeName` to a pre-v1.38 kubelet, or gaining an `OCI`-profiled ephemeral container on one, runs `Unconfined`.
+**⚠️ Runtime fragmentation, and the `nodeName` trap.** CRI-O's implementation ([cri-o#10382](https://github.com/cri-o/cri-o/pull/10382), merged 2026-11-16) is complete on the `release-1.38` branch — I verified `server/security_profile.go` (all three RPC handlers), the `internal/securityprofile` store/cache/policy, and the `test/security_profile_oci.bats` integration tests. However, as of this writing (2026-12-24) **no CRI-O v1.38.0 release artifacts are published**: GitHub releases top out at v1.37.5, `quay.io/crio/crio:v1.38.0` does not exist, and there is no `kindest/node:v1.38` for kind-based testing either. containerd support is still in design ([containerd#14517](https://github.com/containerd/containerd/pull/14517), tracked in [#13546](https://github.com/containerd/containerd/issues/13546)), with the snapshotter-proxy caveat of [§5.4](#54-the-snapshotter-proxy-caveat). Meanwhile the scheduler's declared-features filter only covers kubelet-gate support — a Pod bound with `spec.nodeName` to a pre-v1.38 kubelet, or gaining an `OCI`-profiled ephemeral container on one, runs `Unconfined`.
 
-**⚠️ Seccomp only (for now).** AppArmor is a beta deliverable: the `AppArmor` kind is already reserved in the CRI enum, the merge library's interface is designed for it (capabilities, filesystem permissions, network rules, landlock accommodated), but the structured artifact format and the runtime render/load/unload path are still being settled. Privileged containers are out of scope by design. Two further alpha warts worth knowing: the effective profile is not yet visible through the API (§7.3), and the KEP's own prose lags the shipped GC behavior (§7.1, step 8).
+**⚠️ Seccomp only (for now).** AppArmor is a beta deliverable: the `AppArmor` kind is already reserved in the CRI enum, the merge library's interface is designed for it (capabilities, filesystem permissions, network rules, landlock accommodated), but the structured artifact format and the runtime render/load/unload path are still being settled. Privileged containers are out of scope by design. Two further alpha warts worth knowing: the effective profile is not yet visible through the API ([§7.3](#73-observability)), and the KEP's own prose lags the shipped GC behavior ([§7.1](#71-the-sequence), step 8).
 
 ## 12. Graduation timeline: alpha, beta, GA
 
@@ -590,7 +592,7 @@ featureGates:
   SecurityProfileOCI: true
 ```
 
-```text
+```console
 kube-apiserver --feature-gates=SecurityProfileOCI=true ...
 ```
 
@@ -613,15 +615,15 @@ Alpha criteria met: the RPCs, the runtime feature, the `SecurityProfileInvalid` 
 
 A pragmatic checklist for enabling the alpha safely today:
 
-1. **All kubelets v1.38+ before flipping the gate.** The `nodeName`/ephemeral-container exposure (§7.4) is otherwise live. The KEP's own advice is to treat this as a hard precondition.
+1. **All kubelets v1.38+ before flipping the gate.** The `nodeName`/ephemeral-container exposure ([§7.4](#74-the-fail-closed-fix-that-underpins-everything)) is otherwise live. The KEP's own advice is to treat this as a hard precondition.
 2. **Run CRI-O built from `release-1.38`** (or wait for the v1.38.x release artifacts, imminent at the time of writing). containerd cannot serve these Pods yet — but with the gate on, containerd nodes *will* attract and then terminally reject them (`SecurityProfileOCIUnsupported`) unless you taint or label accordingly.
 3. **Pin digests, never tags** — enforced by validation anyway, so make your CI emit the digest. Treat profile publication exactly like image publication: sign it (`cosign`), mirror it, and let the runtime's `policy.json` verify it.
-4. **Republish any legacy SPO artifacts** still carrying `application/vnd.unknown.config.v1+json` (§6.3).
+4. **Republish any legacy SPO artifacts** still carrying `application/vnd.unknown.config.v1+json` ([§6.3](#63-the-media-type-migration-trap)).
 5. **Size your profiles honestly.** If a profile legitimately approaches 1 MiB, it is almost certainly wrong; the runtime's node-configurable ceiling (`DefaultSecurityProfileMaxSize`, bounded at 64 MiB) is a guardrail, not a target.
 6. **Watch the right signals**: `kubelet_security_profile_pull_duration_seconds` (with the `cached` label — a high cached ratio is healthy; a rising uncached ratio means digest churn), `SecurityProfilePulled`/`SecurityProfilePullFailed` events, CRI-O's `container_runtime_crio_security_profile_merges_constrained_total` (a spike means the baseline is fighting your artifacts — investigate, do not raise the baseline).
-7. **Expect `ENOSYS`, not `EPERM`**, from profiles whose `errnoRet` loses the merge tie-break (§9.6), and expect arg-filtered baseline allows to tighten under default-allow artifacts (§9.7).
+7. **Expect `ENOSYS`, not `EPERM`**, from profiles whose `errnoRet` loses the merge tie-break ([§9.6](#96-step-6--reproduce-the-intersection)), and expect arg-filtered baseline allows to tighten under default-allow artifacts ([§9.7](#97-step-7--try-to-loosen-the-baseline)).
 8. **Mind PSS**: `type: OCI` only in `privileged`, non-enforcing or exempted namespaces during alpha.
-9. **Static pods** pull with node credentials only (§4.4) — plan registry auth accordingly.
+9. **Static pods** pull with node credentials only ([§4.4](#44-static-pods-and-cross-registry-credentials)) — plan registry auth accordingly.
 10. **GC is off by default**: set `imageMaximumGCAge` if Pods with distinct profile digests are churny, or monitor the runtime's artifact store (CRI-O: the `artifacts` directory under the storage root).
 
 ## 14. Conclusion
@@ -657,4 +659,4 @@ Once containerd lands, PSS accepts `type: OCI`, and per-Pod cache auth is sorted
 - [Security Profiles Operator](https://github.com/kubernetes-sigs/security-profiles-operator) — ORAS-based distribution since v0.8.0; [spo#3421](https://github.com/kubernetes-sigs/security-profiles-operator/pull/3421) switched publishing to the typed config media type (2026-09-10)
 - Upstream artifacts: `registry.k8s.io/security-profiles-operator/seccomp-test-profiles` — tags `deny-chmod` (`sha256:9b9d6c...26fbe6`), `permissive` (`sha256:e7279f...`), `invalid` (`sha256:9dcf79...`), `oversized` (`sha256:49e08c...`), promoted and signed 2026-09-10
 
-**Reproduction environment** — Fedora-family host (kernel 7.3.x), skopeo 1.25.1, podman 6.2.1, ORAS v1.5.0, cosign v2.x, `spm` v0.8.0 (release binary), local `registry:2` on `127.0.0.1:5000`, baseline profile from `containers/common` `pkg/seccomp/seccomp.json`. All commands in §9 are reproducible as written; registry-interaction commands use `--tls-verify=false`/`--plain-http` only for the local HTTP registry.
+**Reproduction environment** — Fedora-family host (kernel 7.3.x), skopeo 1.25.1, podman 6.2.1, ORAS v1.5.0, cosign v2.x, `spm` v0.8.0 (release binary), local `registry:2` on `127.0.0.1:5000`, baseline profile from `containers/common` `pkg/seccomp/seccomp.json`. All commands in [§9](#9-local-reproduction-lab) are reproducible as written; registry-interaction commands use `--tls-verify=false`/`--plain-http` only for the local HTTP registry.
