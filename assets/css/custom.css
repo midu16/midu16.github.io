@@ -35,10 +35,10 @@
   /* Fluid layout: content tracks viewport width */
   --page-gutter: clamp(20px, 4vw, 56px);
   --content-width: min(1600px, 100% - 2 * var(--page-gutter));
-  /* Fluid reading column: fills the wrapper at small widths, capped on large
-     screens. No hard floor — a floor forces the article wider than the
-     viewport on narrow windows and makes text spill/overlap. */
-  --reading-width: min(90%, 74rem);
+  /* Fluid reading column: fills the full wrapper at every width, bounded only
+     by the site's 1600px design ceiling (100rem). No hard floor and no 90%
+     squeeze — the article tracks the browser window. */
+  --reading-width: min(100%, 100rem);
   --content-font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.3125rem);
   --h1-size: clamp(2rem, 1.4rem + 3vw, 3.25rem);
   --h2-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.25rem);
