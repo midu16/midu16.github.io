@@ -449,7 +449,7 @@ The bundle carries a Rekor entry (log index `2786616574`, integrated 2026-09-10 
 
 ### 9.3 Step 3 — publish a profile with ORAS
 
-The official publishing command, reproduced verbatim against a local registry (`podman run -d -p 127.0.0.1:5000:5000 registry:2`; `--plain-http` is the only local-dev addition):
+The official publishing command, reproduced verbatim against a local registry (`podman run -d -p 127.0.0.1:5000 registry:2`; `--plain-http` is the only local-dev addition):
 
 ```console
 $ oras push --plain-http --image-spec v1.0 \
