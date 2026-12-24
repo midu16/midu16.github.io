@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Anatomy of a super-linter CI Failure: black, flake8 and a 403 in One Log"
-date: 2026-12-24T23:10:00+01:00
+date: 2026-12-24T21:30:00+01:00
 author: Mihai IDU
 categories: [CI, python]
 tags: [super-linter, black, flake8, github-actions, podman, linting]
