@@ -1,9 +1,17 @@
 ---
 import { SITE } from 'astrowind:config';
+import Image from '~/components/common/Image.astro';
 ---
 
-<span
-  class="self-center ml-2 rtl:ml-0 rtl:mr-2 text-2xl md:text-xl font-bold text-gray-900 whitespace-nowrap dark:text-white"
->
-  🚀 {SITE?.name}
+<span class="flex items-center gap-2 whitespace-nowrap">
+  <Image
+    src="~/assets/images/logo.png"
+    alt=""
+    width={80}
+    height={80}
+    layout="none"
+    class="h-9 w-auto md:h-10"
+    loading="eager"
+  />
+  <span class="text-2xl md:text-xl font-bold text-gray-900 dark:text-white">{SITE?.name}</span>
 </span>
